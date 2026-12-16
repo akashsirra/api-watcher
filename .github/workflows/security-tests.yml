@@ -35,7 +35,9 @@ jobs:
           set -euo pipefail
           BASE="https://gbukskuavtjnthblomsz.supabase.co/functions/v1/api-watcher"
           curl --fail --silent --show-error --max-time 20 "$BASE/sources" | jq -e 'type == "array" and length >= 4' >/dev/null
-          curl --fail --silent --show-error --max-time 20 "$BASE/changes" | jq -e 'type == "array"' >/dev/null
+          curl --fail --silent --show-error --max-time 20 "$BASE/changes" -o "$RUNNER_TEMP/changes.json"
+          test "$(wc -c < "$RUNNER_TEMP/changes.json")" -lt 1500000
+          jq -e 'type == "array" and length <= 100 and all(.[]; (.summary // "" | length) <= 1200)' "$RUNNER_TEMP/changes.json" >/dev/null
           code=$(curl --silent --show-error --max-time 20 -o /dev/null -w "%{http_code}" -X POST "$BASE/check")
           echo "Unauthenticated scan HTTP status: $code"
           test "$code" = 401
