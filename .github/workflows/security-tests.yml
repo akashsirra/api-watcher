@@ -19,7 +19,8 @@ jobs:
         with:
           deno-version: v2.9.9
       - run: deno check --node-modules-dir=auto supabase/functions/api-watcher/index.ts
-      - run: deno test supabase/functions/api-watcher/security_test.ts
+      - run: deno test supabase/functions/api-watcher/security_test.ts supabase/functions/_shared/uptime_test.ts
+      - run: deno check --node-modules-dir=auto supabase/functions/uptime-check/index.ts supabase/functions/public-status/index.ts supabase/functions/badge/index.ts supabase/functions/monitor-api/index.ts
   live-scan:
     if: always() && !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
     needs: tests
@@ -52,3 +53,27 @@ jobs:
           jq -c '{checkedAt,changed,failed,results: [.results[]? | {name,checkedAt,error}]}' "$RUNNER_TEMP/scan-result.json"
           test "$code" = 200
           jq -e '.failed == 0 and (.results | length == 4)' "$RUNNER_TEMP/scan-result.json" >/dev/null
+  uptime:
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: api-watcher-uptime
+      cancel-in-progress: false
+    steps:
+      - name: Verify uptime access and record approved checks
+        env:
+          WATCHER_SCAN_TOKEN: ${{ secrets.WATCHER_SCAN_TOKEN }}
+        run: |
+          set -euo pipefail
+          BASE="https://gbukskuavtjnthblomsz.supabase.co/functions/v1"
+          code=$(curl --silent --show-error --max-time 20 -o /dev/null -w "%{http_code}" -X POST "$BASE/uptime-check")
+          test "$code" = 401
+          test ${#WATCHER_SCAN_TOKEN} -ge 32
+          curl --fail --silent --show-error --max-time 60 -X POST -H "Authorization: Bearer $WATCHER_SCAN_TOKEN" "$BASE/uptime-check" | jq -e '.failed == 0 and (.results | length == 2)'
+          for slug in ash-portfolio forgeai-web; do
+            curl --fail --silent --show-error --max-time 20 "$BASE/public-status?slug=$slug" | jq -e '.stats.checks >= 1 and .monitor.last_checked_at != null'
+          done
+          code=$(curl --silent --show-error --max-time 20 -o /dev/null -w "%{http_code}" "$BASE/public-status?slug=example-api")
+          test "$code" = 404
