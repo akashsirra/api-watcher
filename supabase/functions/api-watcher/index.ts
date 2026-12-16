@@ -1,4 +1,4 @@
-import { scanAccess, cleanText } from "./security.ts";
+import { scanAccess, readSourceText, safeSourceError } from "./security.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const supabaseUrl=Deno.env.get("SUPABASE_URL")!;
@@ -14,14 +14,9 @@ const SOURCES=[
 
 const headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Content-Type":"application/json"};
 
-async function fetchText(url:string){
-  const response=await fetch(url,{redirect:"follow",headers:{"user-agent":"API-Watcher/0.3"},signal:AbortSignal.timeout(12000)});
-  if(!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-  const reader=response.body?.getReader();
-  if(!reader) throw new Error("Empty response");
-  const decoder=new TextDecoder(); let size=0, html="";
-  try { for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2_000_000){await reader.cancel();throw new Error("Response too large");}html+=decoder.decode(value,{stream:true});}html+=decoder.decode(); } finally {reader.releaseLock();}
-  const content=cleanText(html); if(content.length<100)throw new Error("Insufficient content");return content;
+async function fetchText(source:{slug:string,url:string}){
+  const response=await fetch(source.url,{redirect:"follow",headers:{"user-agent":"API-Watcher/0.4"},signal:AbortSignal.timeout(source.slug==="stripe"?25000:12000)});
+  return readSourceText(response,source.slug);
 }
 
 async function sha256(value:string){
@@ -58,7 +53,7 @@ Deno.serve(async req=>{
         try {
         const {data:row,error:readError}=await supabase.from("sources").select("*").eq("slug",source.slug).maybeSingle();
         if(readError)throw readError;
-        const content=await fetchText(source.url);
+        const content=await fetchText(source);
         const hash=await sha256(content);
         const changed=Boolean(row?.last_hash&&row.last_hash!==hash);
         const now=new Date().toISOString();
@@ -71,7 +66,7 @@ Deno.serve(async req=>{
           changedCount++;
         }
         results.push({name:source.name,url:source.url,firstSeen:!row?.last_hash,changed,summary,checkedAt:now});
-        }catch{results.push({name:source.name,error:"Source check failed"});}
+        }catch(error){const code=safeSourceError(error);console.warn("Source scan failed",{source:source.slug,code});results.push({name:source.name,error:code});}
       }
       const failed=results.filter(r=>"error" in r).length;
       return new Response(JSON.stringify({checkedAt:new Date().toISOString(),changed:changedCount,failed,results}),{headers,status:failed?502:200});

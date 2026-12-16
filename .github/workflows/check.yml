@@ -2,14 +2,6 @@ name: API Watcher
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/check.yml"
-      - "supabase/functions/api-watcher/index.ts"
-      - "supabase/functions/api-watcher/security.ts"
-  schedule:
-    - cron: "17,47 * * * *"
 
 permissions:
   contents: read
