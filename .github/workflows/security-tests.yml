@@ -1,5 +1,8 @@
 name: Watcher security tests
 on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17,47 * * * *'
   pull_request:
   push:
     branches: [main]
@@ -7,6 +10,7 @@ permissions:
   contents: read
 jobs:
   tests:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -17,7 +21,7 @@ jobs:
       - run: deno check --node-modules-dir=auto supabase/functions/api-watcher/index.ts
       - run: deno test supabase/functions/api-watcher/security_test.ts
   live-scan:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 3
