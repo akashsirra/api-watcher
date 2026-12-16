@@ -1,3 +1,4 @@
+import { scanAccess, cleanText } from "./security.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const supabaseUrl=Deno.env.get("SUPABASE_URL")!;
@@ -14,9 +15,13 @@ const SOURCES=[
 const headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Content-Type":"application/json"};
 
 async function fetchText(url:string){
-  const response=await fetch(url,{redirect:"follow",headers:{"user-agent":"API-Watcher/0.2"}});
+  const response=await fetch(url,{redirect:"follow",headers:{"user-agent":"API-Watcher/0.3"},signal:AbortSignal.timeout(12000)});
   if(!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-  return (await response.text()).replace(/<[^>]*>/g," ").replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&").replace(/\s+/g," ").trim();
+  const reader=response.body?.getReader();
+  if(!reader) throw new Error("Empty response");
+  const decoder=new TextDecoder(); let size=0, html="";
+  try { for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2_000_000){await reader.cancel();throw new Error("Response too large");}html+=decoder.decode(value,{stream:true});}html+=decoder.decode(); } finally {reader.releaseLock();}
+  const content=cleanText(html); if(content.length<100)throw new Error("Insufficient content");return content;
 }
 
 async function sha256(value:string){
@@ -46,9 +51,13 @@ Deno.serve(async req=>{
       return new Response(JSON.stringify(data),{headers});
     }
     if(req.method==="POST"&&path.endsWith("/check")){
+      const access=await scanAccess(Deno.env.get("WATCHER_SCAN_TOKEN"),req.headers.get("authorization"));
+      if(access!==200)return new Response(JSON.stringify({error:access===503?"Scanner not configured":"Unauthorized"}),{status:access,headers});
       let changedCount=0; const results=[];
       for(const source of SOURCES){
-        const {data:row}=await supabase.from("sources").select("*").eq("slug",source.slug).maybeSingle();
+        try {
+        const {data:row,error:readError}=await supabase.from("sources").select("*").eq("slug",source.slug).maybeSingle();
+        if(readError)throw readError;
         const content=await fetchText(source.url);
         const hash=await sha256(content);
         const changed=Boolean(row?.last_hash&&row.last_hash!==hash);
@@ -62,11 +71,13 @@ Deno.serve(async req=>{
           changedCount++;
         }
         results.push({name:source.name,url:source.url,firstSeen:!row?.last_hash,changed,summary,checkedAt:now});
+        }catch{results.push({name:source.name,error:"Source check failed"});}
       }
-      return new Response(JSON.stringify({checkedAt:new Date().toISOString(),changed:changedCount,results}),{headers});
+      const failed=results.filter(r=>"error" in r).length;
+      return new Response(JSON.stringify({checkedAt:new Date().toISOString(),changed:changedCount,failed,results}),{headers,status:failed?502:200});
     }
     return new Response(JSON.stringify({name:"API Watcher",version:"0.2.0",status:"ok"}),{headers});
   }catch(error){
-    return new Response(JSON.stringify({error:error instanceof Error?error.message:String(error)}),{status:500,headers});
+    return new Response(JSON.stringify({error:"Service unavailable"}),{status:500,headers});
   }
 });
