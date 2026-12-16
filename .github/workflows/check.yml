@@ -2,6 +2,12 @@ name: API Watcher
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/check.yml"
+      - "supabase/functions/api-watcher/index.ts"
+      - "supabase/functions/api-watcher/security.ts"
   schedule:
     - cron: "17,47 * * * *"
 
@@ -17,6 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - name: Verify public reads and reject unauthorized scans
+        run: |
+          BASE="https://gbukskuavtjnthblomsz.supabase.co/functions/v1/api-watcher"
+          curl --fail --silent --show-error --max-time 20 "$BASE/sources" | jq -e 'type == "array" and length >= 4' >/dev/null
+          curl --fail --silent --show-error --max-time 20 "$BASE/changes" | jq -e 'type == "array"' >/dev/null
+          code=$(curl --silent --show-error --max-time 20 -o /dev/null -w "%{http_code}" -X POST "$BASE/check")
+          test "$code" = 401
       - name: Check monitored APIs
         env:
           WATCHER_SCAN_TOKEN: ${{ secrets.WATCHER_SCAN_TOKEN }}
