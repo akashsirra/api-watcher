@@ -3,15 +3,30 @@ name: API Watcher
 on:
   workflow_dispatch:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "17,47 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-watcher-scan
+  cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
       - name: Check monitored APIs
+        env:
+          WATCHER_SCAN_TOKEN: ${{ secrets.WATCHER_SCAN_TOKEN }}
         run: |
-          curl --fail --silent --show-error \
+          if [ ${#WATCHER_SCAN_TOKEN} -lt 32 ]; then
+            echo "WATCHER_SCAN_TOKEN is not configured."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error --max-time 90 \
             -X POST \
+            -H "Authorization: Bearer $WATCHER_SCAN_TOKEN" \
             -H "Content-Type: application/json" \
             "https://gbukskuavtjnthblomsz.supabase.co/functions/v1/api-watcher/check"
