@@ -1,5 +1,7 @@
 # Security rollout (review first)
 
+> Historical rollout record. The approved-target uptime implementation superseded the temporary maintenance mode in step 4. Do not rerun the SQL, deploy that maintenance stub, or dispatch a live scan merely to verify recurring execution. See [current uptime scope](uptime-mvp.md) and the read-only check below.
+
 This change protects the scheduled changelog scan with a dedicated secret. Public GET sources and changes endpoints remain available for existing Android clients. Existing data is preserved.
 
 ## Deployment sequence
@@ -12,3 +14,14 @@ This change protects the scheduled changelog scan with a dedicated secret. Publi
 
 ## Known limitations
 HTML normalization is heuristic, not a structured feed parser. The first scan after changing normalization may produce change entries. A scan writes the source and change history separately; transactional persistence and deduplication are follow-up work. Uptime monitoring remains a separate unfinished feature; do not market it until it has passed security and end-to-end tests. No new paid services are required by this patch.
+
+## Verify recurring execution without triggering scans
+
+Inspect the [Watcher security tests workflow](https://github.com/akashsirra/api-watcher/actions/workflows/security-tests.yml) for successful runs from the `schedule` event on `main`. The schedule is set for minute 17 and 47 each hour (UTC); GitHub can delay scheduled workflows.
+
+```sh
+curl -fsS 'https://api.github.com/repos/akashsirra/api-watcher/actions/workflows/security-tests.yml/runs?event=schedule&per_page=10' |
+  jq -r '.workflow_runs[] | select(.head_branch == "main") | [.created_at, .conclusion, .html_url] | @tsv'
+```
+
+An empty list means no qualifying run is visible. Push and manual runs may update the same health data, so neither a fresh timestamp nor a passing push proves automatic execution. Before marking recurring checks verified, confirm at least two distinct successful scheduled runs and check that the four changelog and two uptime timestamps advance. Use the public GET endpoints listed in the [README](../README.md). Do not expose scanner credentials or change infrastructure during this check.
