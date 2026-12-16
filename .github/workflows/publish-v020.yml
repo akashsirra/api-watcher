@@ -1,0 +1,67 @@
+name: Publish tested v0.2.0 APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-v020.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-v020
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify source run and download exact device-tested artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REPO="$GITHUB_REPOSITORY"
+          RUN=49731144976
+          gh api "repos/$REPO/actions/runs/$RUN" | jq -e '.conclusion == "success" and .head_sha == "f13614e3e33348413ed7660e30b542bcc9e2d481" and .event == "push" and .head_branch == "main"' >/dev/null
+          gh api "repos/$REPO/actions/runs/$RUN/artifacts" | jq -e 'any(.artifacts[]; .id == 16967824265 and .name == "api-watcher-v0.2.0-signed-candidate" and .expired == false)' >/dev/null
+          gh run download "$RUN" --repo "$REPO" --name api-watcher-v0.2.0-signed-candidate --dir candidate
+          cd candidate
+          sha256sum -c SHA256SUMS.txt
+          test -s API-Watcher-0.2.0.apk
+
+      - name: Verify APK identity and signing certificate
+        run: |
+          set -euo pipefail
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          if [ ! -x "$TOOLS/apksigner" ]; then
+            sdkmanager "build-tools;36.0.0"
+          fi
+          "$TOOLS/apksigner" verify --print-certs candidate/API-Watcher-0.2.0.apk | tee "$RUNNER_TEMP/signature.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest: f20084a6a7baa2e939443a164c93c1e8f5a17e0669cdd7d0cc0da6b26c34c154' "$RUNNER_TEMP/signature.txt"
+          "$TOOLS/aapt" dump badging candidate/API-Watcher-0.2.0.apk | grep -F "package: name='com.akashsirra.apiwatcher' versionCode='2' versionName='0.2.0'"
+
+      - name: Publish verified APK without overwriting existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.2.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          ## API Watcher 0.2.0
+
+          - Native graphite-and-mint monitoring dashboard.
+          - Website health, response time and sampled 24-hour uptime.
+          - OpenAI, Stripe, GitHub and Twilio changelog history.
+          - Offline cache and stale reading indicators.
+          - Compatible with Android 8.0 and later.
+
+          Install the signed APK over the existing version. Refresh reads stored server readings. Scheduled checks are configured for every 30 minutes; recurring execution is still being verified. Custom monitors, graphs and notifications are not included.
+
+          This is the exact signed candidate tested on-device. Verify SHA256SUMS.txt after downloading.
+          NOTES
+          gh release create v0.2.0 --repo "$GITHUB_REPOSITORY" --target f13614e3e33348413ed7660e30b542bcc9e2d481 --title "API Watcher v0.2.0" --notes-file "$RUNNER_TEMP/release-notes.md" --latest candidate/API-Watcher-0.2.0.apk candidate/SHA256SUMS.txt
