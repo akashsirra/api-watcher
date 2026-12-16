@@ -28,7 +28,7 @@ function summarize(previous:string,current:string,name:string){
   if(!previous) return `${name} baseline captured`;
   const before=new Set(previous.split(/(?<=[.!?])\s+/));
   const added=current.split(/(?<=[.!?])\s+/).filter(s=>s.length>20&&!before.has(s)).slice(0,3);
-  return added.length?`${name} changed. New content: ${added.join(" | ")}`:`${name} changelog changed; review the source for details`;
+  return added.length?`${name} changed. New content: ${added.map(s=>s.length>350?s.slice(0,349)+"…":s).join(" | ")}`:`${name} changelog changed; review the source for details`;
 }
 
 Deno.serve(async req=>{
@@ -41,7 +41,7 @@ Deno.serve(async req=>{
       return new Response(JSON.stringify(data),{headers});
     }
     if(req.method==="GET"&&path.endsWith("/changes")){
-      const {data,error}=await supabase.from("changes").select("id,source_id,detected_at,previous_hash,current_hash,summary,url").order("detected_at",{ascending:false}).limit(100);
+      const {data,error}=await supabase.rpc("watcher_recent_changes");
       if(error) throw error;
       return new Response(JSON.stringify(data),{headers});
     }
