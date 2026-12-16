@@ -16,3 +16,35 @@ jobs:
           deno-version: v2.9.9
       - run: deno check --node-modules-dir=auto supabase/functions/api-watcher/index.ts
       - run: deno test supabase/functions/api-watcher/security_test.ts
+  live-scan:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: api-watcher-scan
+      cancel-in-progress: false
+    steps:
+      - name: Verify public reads and reject unauthorized scans
+        run: |
+          set -euo pipefail
+          BASE="https://gbukskuavtjnthblomsz.supabase.co/functions/v1/api-watcher"
+          curl --fail --silent --show-error --max-time 20 "$BASE/sources" | jq -e 'type == "array" and length >= 4' >/dev/null
+          curl --fail --silent --show-error --max-time 20 "$BASE/changes" | jq -e 'type == "array"' >/dev/null
+          code=$(curl --silent --show-error --max-time 20 -o /dev/null -w "%{http_code}" -X POST "$BASE/check")
+          echo "Unauthenticated scan HTTP status: $code"
+          test "$code" = 401
+      - name: Verify authenticated scan
+        env:
+          WATCHER_SCAN_TOKEN: ${{ secrets.WATCHER_SCAN_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ ${#WATCHER_SCAN_TOKEN} -lt 32 ]; then
+            echo "WATCHER_SCAN_TOKEN is missing or too short."
+            exit 1
+          fi
+          code=$(curl --silent --show-error --max-time 90 -o "$RUNNER_TEMP/scan-result.json" -w "%{http_code}" -X POST -H "Authorization: Bearer $WATCHER_SCAN_TOKEN" "https://gbukskuavtjnthblomsz.supabase.co/functions/v1/api-watcher/check")
+          echo "Authenticated scan HTTP status: $code"
+          jq -c '{checkedAt,changed,failed,results: [.results[]? | {name,checkedAt,error}]}' "$RUNNER_TEMP/scan-result.json"
+          test "$code" = 200
+          jq -e '.failed == 0 and (.results | length == 4)' "$RUNNER_TEMP/scan-result.json" >/dev/null
